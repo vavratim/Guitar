@@ -740,6 +740,36 @@ function getChord(){
 }
 
 // ── Instances ──
+// Outline of one CAGED shape instance: the leftmost and rightmost note on each
+// string, joined into a closed band. Built from ALL of the shape's notes and
+// then clamped to the visible board, so a shape running off the end stops
+// cleanly at the nut or last fret instead of collapsing into a wedge. Shared
+// by the main fretboard and the progression boards, which pass their own
+// geometry in.
+function cagedPolygon(sh, shift, SHOW, loBound, dotX, dotY, strRow){
+  const xMin = dotX(Math.max(loBound,0));
+  const xMax = dotX(SHOW);
+  const pts=[];
+  C_SHAPES[sh].notes.forEach(([si,origF])=>{
+    const vf=origF+shift;
+    const cx=Math.min(Math.max(dotX(vf), xMin), xMax);
+    pts.push({si,vf,x:cx,y:dotY(strRow(si))});
+  });
+  if(!pts.length) return null;
+  // skip a shape that lies entirely off the visible board
+  const anyVisible = C_SHAPES[sh].notes.some(([,origF])=>{
+    const vf=origF+shift;
+    return vf>=loBound && vf<=SHOW;
+  });
+  if(!anyVisible) return null;
+  const byRow=new Map();
+  pts.forEach(p=>{const r=strRow(p.si);if(!byRow.has(r))byRow.set(r,[]);byRow.get(r).push(p);});
+  const rows=[...byRow.keys()].sort((a,b)=>a-b);
+  const left =rows.map(r=>{ const s=byRow.get(r).sort((a,b)=>a.x-b.x); return {x:s[0].x,y:s[0].y}; });
+  const right=[...rows].reverse().map(r=>{ const s=byRow.get(r).sort((a,b)=>b.x-a.x); return {x:s[0].x,y:s[0].y}; });
+  return [...left,...right];
+}
+
 function getInstances(R,capo,SHOW){
   const out={};
   SHAPE_ORDER.forEach(sh=>{
@@ -848,32 +878,8 @@ function draw(){
 
   // ── Polygons ──
   function shapePolygon(sh,shift){
-    // Build the polygon from ALL notes of the shape (even off-board ones), then
-    // clamp x to the visible board. This makes shapes end cleanly at the nut /
-    // last fret instead of collapsing into odd wedges.
     const loBound = capo>0 ? capo : 0;   // capo acts as the new nut
-    const xMin = dotX(Math.max(loBound,0));
-    const xMax = dotX(SHOW);
-    const pts=[];
-    C_SHAPES[sh].notes.forEach(([si,origF])=>{
-      const vf=origF+shift;
-      // keep the note but clamp its x into the visible range
-      const cx=Math.min(Math.max(dotX(vf), xMin), xMax);
-      pts.push({si,vf,x:cx,y:dotY(strRow(si))});
-    });
-    if(!pts.length) return null;
-    // If the entire shape lies outside the visible board, skip it
-    const anyVisible = C_SHAPES[sh].notes.some(([,origF])=>{
-      const vf=origF+shift;
-      return vf>=loBound && vf<=SHOW;
-    });
-    if(!anyVisible) return null;
-    const byRow=new Map();
-    pts.forEach(p=>{const r=strRow(p.si);if(!byRow.has(r))byRow.set(r,[]);byRow.get(r).push(p);});
-    const rows=[...byRow.keys()].sort((a,b)=>a-b);
-    const left =rows.map(r=>{ const s=byRow.get(r).sort((a,b)=>a.x-b.x); return {x:s[0].x,y:s[0].y}; });
-    const right=[...rows].reverse().map(r=>{ const s=byRow.get(r).sort((a,b)=>b.x-a.x); return {x:s[0].x,y:s[0].y}; });
-    return [...left,...right];
+    return cagedPolygon(sh, shift, SHOW, loBound, dotX, dotY, strRow);
   }
 
   SHAPE_ORDER.forEach(sh=>{
@@ -1882,6 +1888,25 @@ function drawPentaBoard(cv, rootIdx, minor, SHOW){
   const DR=Math.max(3.2, Math.min(fw*0.36, rowH*0.44, 9));
   const dotX=vf=> vf===0 ? lW-DR-1 : lW+(vf-0.5)*fw;
   const dotY=row=> topPad+row*rowH+rowH/2;
+  const strRow=si=> 5-si;
+
+  // The CAGED shape bands behind the notes, same colours as the main board but
+  // far fainter — they group the dots into shapes without competing with them.
+  // A minor pentatonic is its relative major's shapes, three semitones up.
+  const shapeShift = minor ? (rootIdx+3)%12 : rootIdx;
+  const instances = getInstances(shapeShift, 0, SHOW);
+  SHAPE_ORDER.forEach(sh=>{
+    instances[sh].forEach(shift=>{
+      const poly=cagedPolygon(sh, shift, SHOW, 0, dotX, dotY, strRow);
+      if(!poly||poly.length<3) return;
+      ctx.beginPath();
+      ctx.moveTo(poly[0].x,poly[0].y);
+      poly.slice(1).forEach(p=>ctx.lineTo(p.x,p.y));
+      ctx.closePath();
+      ctx.fillStyle=SCOLORS[sh]+'26';
+      ctx.fill();
+    });
+  });
 
   // fret numbers, thinned out when the frets get narrow
   const everyOther = fw < 22;
@@ -1921,7 +1946,7 @@ function drawPentaBoard(cv, rootIdx, minor, SHOW){
       else if(interval===INT_3RD){ fill=COL_3RD; r=DR*0.92; }
       else if(interval===7){ fill=COL_5TH; r=DR*0.92; }
       else { fill='rgba(210,210,220,.26)'; chordTone=false; }
-      const cx=dotX(vf), cy=dotY(5-si);
+      const cx=dotX(vf), cy=dotY(strRow(si));
       ctx.beginPath(); ctx.arc(cx,cy,r,0,Math.PI*2);
       ctx.fillStyle=fill; ctx.fill();
       if(chordTone){
