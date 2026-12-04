@@ -126,12 +126,11 @@ canvas{display:block;width:100%;height:auto}
 .prog-boards{display:flex;flex-direction:column;gap:9px;padding-top:8px}
 .prog-row{position:relative;transition:transform .16s ease}
 .prog-row.dragging{z-index:5;transition:none}
-.prog-row.dragging .prog-board{box-shadow:0 7px 20px rgba(0,0,0,.6);background:#1f1f2b;border-radius:7px}
+.prog-row.dragging .prog-board{box-shadow:0 7px 20px rgba(0,0,0,.6);background:#1f1f2b;border-radius:7px;transform:scale(1.015)}
+.prog-board.reordering{touch-action:none}
 /* pan-y so a finger still scrolls the page; only sideways belongs to us */
 .prog-board{display:flex;flex-direction:column;gap:1px;position:relative;background:#1a1a1a;touch-action:pan-y;transition:transform .18s ease}
 .prog-board.swiping{transition:none}
-.prog-grip{display:inline-block;color:#667;cursor:grab;padding:0 6px 0 1px;font-size:12px;touch-action:none;letter-spacing:-1px}
-.prog-grip:active{cursor:grabbing;color:#99a}
 .prog-del{position:absolute;inset:0;border-radius:7px;background:linear-gradient(90deg,#2a1414 0%,#6a1f1f 100%);display:flex;align-items:center;justify-content:flex-end;padding-right:12px;font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:#f99;opacity:0;pointer-events:none}
 .prog-label{font-size:11px;font-weight:700;color:#f0c050;letter-spacing:.02em}
 .prog-label .pl-scale{color:#777;font-weight:500;letter-spacing:0}
@@ -1989,7 +1988,7 @@ function renderProgression(){
   if(list) list.textContent=progression.map(c=>progChordName(c,useFlats)).join('  ');
 
   hint.textContent = progression.length
-    ? 'Root, 3rd and 5th are the chord tones — land on those as each chord arrives.'
+    ? 'Root, 3rd and 5th are the chord tones. Hold a board to reorder it, swipe it left to remove.'
     : 'Add the chords in your progression — major chords get the major pentatonic, minor chords the minor pentatonic.';
 
   wrap.innerHTML='';
@@ -2004,8 +2003,7 @@ function renderProgression(){
     const label=document.createElement('div');
     label.className='prog-label';
     const scaleName=`${prettyNote(nn(c.rootIdx,useFlats))}${c.minor?' minor':' major'} pentatonic`;
-    label.innerHTML=`<span class="prog-grip" title="Drag to reorder">⠿</span>`
-      +`${progChordName(c,useFlats)} <span class="pl-scale">· ${scaleName}</span>`;
+    label.innerHTML=`${progChordName(c,useFlats)} <span class="pl-scale">· ${scaleName}</span>`;
     const cv=document.createElement('canvas');
     board.appendChild(label);
     board.appendChild(cv);
@@ -2018,90 +2016,114 @@ function renderProgression(){
 }
 
 // Drag the grip to reorder a board, swipe a board left to remove it. The
-// board allows vertical panning so the page still scrolls under a finger;
-// only the grip claims vertical movement for itself.
+// Hold a board to pick it up and drag it into a new slot; swipe it left to
+// remove it. A finger has to rest a moment first, because until then a
+// vertical drag is the page scrolling — that wait is what lets us take the
+// gesture back from the browser. A mouse needs no wait: the first clear
+// movement decides, sideways to remove or up and down to reorder.
 function setupProgRowGestures(row, idx){
   const board=row.querySelector('.prog-board');
-  const grip=row.querySelector('.prog-grip');
   const del=row.querySelector('.prog-del');
   const allRows=()=>[...document.querySelectorAll('.prog-row')];
+  const HOLD_MS=320, SLOP=8;
 
-  // ── reorder ──
-  let dragging=false, startY=0, step=0, target=idx;
-  grip.addEventListener('pointerdown',e=>{
-    e.preventDefault();
+  let mode=null;            // 'wait' | 'reorder' | 'swipe' | null
+  let sx=0, sy=0, dx=0, startY=0, step=0, target=idx;
+  let holdTimer=null, isMouse=false;
+  const clearHold=()=>{ clearTimeout(holdTimer); holdTimer=null; };
+
+  function startReorder(){
     const rows=allRows();
-    if(rows.length<2) return;
-    dragging=true; startY=e.clientY; target=idx;
+    if(rows.length<2) return false;
+    mode='reorder'; startY=sy; target=idx;
     step=rows[1].getBoundingClientRect().top-rows[0].getBoundingClientRect().top;
     row.classList.add('dragging');
-    grip.setPointerCapture(e.pointerId);
-  });
-  grip.addEventListener('pointermove',e=>{
-    if(!dragging) return;
-    const dy=e.clientY-startY;
-    row.style.transform=`translateY(${dy}px)`;
-    const rows=allRows();
-    const t=Math.max(0,Math.min(rows.length-1, idx+Math.round(dy/step)));
-    if(t===target) return;
-    target=t;
-    // slide the rows the dragged one has passed over into its vacated slot
-    rows.forEach((r,i)=>{
-      if(i===idx) return;
-      let shift=0;
-      if(idx<target && i>idx && i<=target) shift=-step;
-      else if(idx>target && i<idx && i>=target) shift=step;
-      r.style.transform=`translateY(${shift}px)`;
-    });
-  });
-  function endDrag(){
-    if(!dragging) return;
-    dragging=false;
-    row.classList.remove('dragging');
-    allRows().forEach(r=>r.style.transform='');
-    if(target!==idx){
-      const [moved]=progression.splice(idx,1);
-      progression.splice(target,0,moved);
-    }
-    renderProgression();
+    board.classList.add('reordering');   // stops the browser claiming the pan
+    return true;
   }
-  grip.addEventListener('pointerup',endDrag);
-  grip.addEventListener('pointercancel',endDrag);
 
-  // ── swipe left to remove ──
-  let swiping=false, sx=0, sy=0, axis=null, dx=0;
   board.addEventListener('pointerdown',e=>{
-    if(e.target.closest('.prog-grip')) return;
-    swiping=true; sx=e.clientX; sy=e.clientY; axis=null; dx=0;
+    sx=e.clientX; sy=e.clientY; dx=0; target=idx;
+    isMouse = e.pointerType==='mouse';
+    mode='wait';
+    if(isMouse) return;
+    holdTimer=setTimeout(()=>{
+      if(mode!=='wait') return;
+      if(startReorder()){ try{ board.setPointerCapture(e.pointerId); }catch(_){} }
+    },HOLD_MS);
   });
+
   board.addEventListener('pointermove',e=>{
-    if(!swiping) return;
+    if(!mode) return;
     const mx=e.clientX-sx, my=e.clientY-sy;
-    if(axis===null){
-      if(Math.abs(mx)<6 && Math.abs(my)<6) return;
-      // a mostly-vertical move is the page scrolling, not a swipe
-      axis = Math.abs(mx)>Math.abs(my) ? 'x' : 'y';
-      if(axis==='y'){ swiping=false; return; }
-      board.setPointerCapture(e.pointerId);
-      board.classList.add('swiping');
+
+    if(mode==='wait'){
+      if(Math.abs(mx)<SLOP && Math.abs(my)<SLOP) return;
+      clearHold();                       // moved too soon to be a hold
+      if(Math.abs(mx)>Math.abs(my)){
+        mode='swipe';
+        try{ board.setPointerCapture(e.pointerId); }catch(_){}
+        board.classList.add('swiping');
+      } else if(isMouse && startReorder()){
+        try{ board.setPointerCapture(e.pointerId); }catch(_){}
+      } else {
+        mode=null;                       // a finger moving up or down: let it scroll
+        return;
+      }
     }
-    dx=Math.min(0,mx);
-    board.style.transform=`translateX(${dx}px)`;
-    del.style.opacity=String(Math.min(1,-dx/90));
+
+    if(mode==='reorder'){
+      const dy=e.clientY-startY;
+      row.style.transform=`translateY(${dy}px)`;
+      const rows=allRows();
+      const t=Math.max(0,Math.min(rows.length-1, idx+Math.round(dy/step)));
+      if(t===target) return;
+      target=t;
+      // slide the boards it has passed over into the slot it left
+      rows.forEach((r,i)=>{
+        if(i===idx) return;
+        let shift=0;
+        if(idx<target && i>idx && i<=target) shift=-step;
+        else if(idx>target && i<idx && i>=target) shift=step;
+        r.style.transform=`translateY(${shift}px)`;
+      });
+    } else if(mode==='swipe'){
+      dx=Math.min(0,mx);
+      board.style.transform=`translateX(${dx}px)`;
+      del.style.opacity=String(Math.min(1,-dx/90));
+    }
   });
-  function endSwipe(){
-    if(!swiping) return;
-    swiping=false;
-    board.classList.remove('swiping');
-    if(axis==='x' && -dx > Math.min(90, row.offsetWidth*0.3)){
-      progression.splice(idx,1);
+
+  // once a gesture is ours, keep the page from scrolling under it
+  board.addEventListener('touchmove',e=>{
+    if(mode==='reorder'||mode==='swipe') e.preventDefault();
+  },{passive:false});
+
+  function finish(){
+    clearHold();
+    const was=mode;
+    mode=null;
+    if(was==='reorder'){
+      row.classList.remove('dragging');
+      board.classList.remove('reordering');
+      allRows().forEach(r=>r.style.transform='');
+      if(target!==idx){
+        const [moved]=progression.splice(idx,1);
+        progression.splice(target,0,moved);
+      }
       renderProgression();
-      return;
+    } else if(was==='swipe'){
+      board.classList.remove('swiping');
+      if(-dx > Math.min(90,row.offsetWidth*0.3)){
+        progression.splice(idx,1);
+        renderProgression();
+        return;
+      }
+      board.style.transform=''; del.style.opacity='0';
     }
-    board.style.transform=''; del.style.opacity='0';
   }
-  board.addEventListener('pointerup',endSwipe);
-  board.addEventListener('pointercancel',endSwipe);
+  board.addEventListener('pointerup',finish);
+  board.addEventListener('pointercancel',finish);
 }
 
 function clearProgression(){
