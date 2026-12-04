@@ -109,8 +109,17 @@ canvas{display:block;width:100%;height:auto}
 .prog-chip button:hover{color:#e88}
 .prog-add{padding:5px 9px;cursor:pointer;font-size:11px;font-weight:700;border:1.5px solid #556;border-radius:5px;background:#2a2a3e;color:#aac;white-space:nowrap;height:30px}
 .prog-add:hover{border-color:#88a;color:#cdf}
-.prog-add-btn{display:block;width:calc(100% - 20px);margin:4px 10px 0;padding:8px;cursor:pointer;font-size:13px;font-weight:700;border:1.5px solid #4a6;border-radius:6px;background:#1c3326;color:#8d8}
-.prog-add-btn:hover{border-color:#6c8;color:#afa}
+.prog-pick-body{padding:9px 10px 3px}
+.prog-pick-lbl{font-size:10px;text-transform:uppercase;letter-spacing:.07em;color:#889;padding:1px 1px 6px;display:flex;align-items:center;justify-content:space-between;gap:8px}
+.prog-pick-lbl2{padding-top:11px}
+.prog-diatonic{display:grid;grid-template-columns:repeat(3,1fr);gap:4px}
+.prog-grid{display:grid;grid-template-columns:1fr 1fr;gap:4px}
+.pick-btn{padding:7px 4px;border-radius:5px;border:1.5px solid #556;background:#2a2a3e;color:#f0c050;font-size:13px;font-weight:700;cursor:pointer}
+.pick-btn:hover{border-color:#88a;color:#ffd97a}
+.pick-btn:active{background:#3a3a56}
+.pick-btn.gap{visibility:hidden}
+.pq-btn{padding:3px 9px;border-radius:4px;border:1px solid #445;background:#242430;color:#889;font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;cursor:pointer}
+.pq-btn.active{background:#2a3a5e;border-color:#8af;color:#cdf}
 .prog-sheet-list{padding:8px 12px 2px;font-size:12px;font-weight:700;color:#f0c050;letter-spacing:.06em;min-height:14px;text-align:center}
 .prog-sheet-list:empty::before{content:'No chords yet';color:#667;font-weight:400;letter-spacing:0}
 .prog-hint{font-size:10px;color:#666;padding:5px 1px 0;line-height:1.45}
@@ -311,12 +320,18 @@ canvas{display:block;width:100%;height:auto}
         <span class="picker-title">Add chords</span>
         <button class="picker-done" onclick="closeProgPicker()">Done</button>
       </div>
-      <div class="picker-wheels">
-        <div class="picker-highlight"></div>
-        <div class="wheel" id="progWheelRoot"><div class="wheel-track" id="progWheelRootTrack"></div></div>
-        <div class="wheel" id="progWheelQual"><div class="wheel-track" id="progWheelQualTrack"></div></div>
+      <div class="prog-pick-body">
+        <div class="prog-pick-lbl"><span id="progKeyLbl">In key</span></div>
+        <div class="prog-diatonic" id="progDiatonic"></div>
+        <div class="prog-pick-lbl prog-pick-lbl2">
+          <span>Any root</span>
+          <span class="prog-qual">
+            <button class="pq-btn active" id="pqMaj" onclick="setProgQual(false)">Maj</button>
+            <button class="pq-btn" id="pqMin" onclick="setProgQual(true)">Min</button>
+          </span>
+        </div>
+        <div class="prog-grid" id="progGrid"></div>
       </div>
-      <button class="prog-add-btn" onclick="addProgChord()">+ Add</button>
       <div class="prog-sheet-list" id="progSheetList"></div>
     </div>
   </div>
@@ -1843,9 +1858,10 @@ const PENTA_MAJ=[0,2,4,7,9];
 const PENTA_MIN=[0,3,5,7,10];
 
 let progression=[];                 // [{rootIdx, minor}] in playing order
-let progPendingRoot='C', progPendingMinor=false;
+let progPendingMinor=false;   // which quality the 'any root' grid adds
 
-function progChordName(c, useFlats){ return nn(c.rootIdx,useFlats)+(c.minor?'m':''); }
+function prettyNote(s){ return s.replace('#','♯').replace('b','♭'); }
+function progChordName(c, useFlats){ return prettyNote(nn(c.rootIdx,useFlats))+(c.minor?'m':''); }
 
 function drawPentaBoard(cv, rootIdx, minor, SHOW){
   const W=Math.max(200, cv.parentElement.clientWidth);
@@ -1892,20 +1908,24 @@ function drawPentaBoard(cv, rootIdx, minor, SHOW){
     ctx.fillText(ROWLBL[row], lW/2-1, y);
   }
 
-  // the five pentatonic tones; the root is the one that matters, so it's the
-  // only one coloured in (which chord it belongs to is on the label above)
+  // The pentatonic's five tones, coloured like the main board: root, 3rd and
+  // 5th are the chord tones worth landing on, the other two sit back.
   const ivs = minor?PENTA_MIN:PENTA_MAJ;
+  const INT_3RD = minor?3:4;
   for(let si=0;si<6;si++){
     for(let vf=0;vf<=SHOW;vf++){
       const interval=((SOPEN[si]+vf-rootIdx)%12+12)%12;
       if(!ivs.includes(interval)) continue;
-      const isRoot=interval===0;
+      let fill, r=DR*0.78, chordTone=true;
+      if(interval===0){ fill=COL_ROOT; r=DR; }
+      else if(interval===INT_3RD){ fill=COL_3RD; r=DR*0.92; }
+      else if(interval===7){ fill=COL_5TH; r=DR*0.92; }
+      else { fill='rgba(210,210,220,.26)'; chordTone=false; }
       const cx=dotX(vf), cy=dotY(5-si);
-      ctx.beginPath(); ctx.arc(cx,cy,isRoot?DR:DR*0.78,0,Math.PI*2);
-      ctx.fillStyle = isRoot ? COL_ROOT : 'rgba(210,210,220,.26)';
-      ctx.fill();
-      if(isRoot){
-        ctx.strokeStyle='rgba(255,255,255,.35)'; ctx.lineWidth=1; ctx.stroke();
+      ctx.beginPath(); ctx.arc(cx,cy,r,0,Math.PI*2);
+      ctx.fillStyle=fill; ctx.fill();
+      if(chordTone){
+        ctx.strokeStyle='rgba(255,255,255,.3)'; ctx.lineWidth=1; ctx.stroke();
       }
     }
   }
@@ -1936,7 +1956,7 @@ function renderProgression(){
   if(list) list.textContent=progression.map(c=>progChordName(c,useFlats)).join('  ');
 
   hint.textContent = progression.length
-    ? 'Follow the red roots: as each chord lands, aim for the roots on its shape.'
+    ? 'Root, 3rd and 5th are the chord tones — land on those as each chord arrives.'
     : 'Add the chords in your progression — major chords get the major pentatonic, minor chords the minor pentatonic.';
 
   wrap.innerHTML='';
@@ -1945,7 +1965,7 @@ function renderProgression(){
     board.className='prog-board';
     const label=document.createElement('div');
     label.className='prog-label';
-    const scaleName=`${nn(c.rootIdx,useFlats)}${c.minor?' minor':' major'} pentatonic`;
+    const scaleName=`${prettyNote(nn(c.rootIdx,useFlats))}${c.minor?' minor':' major'} pentatonic`;
     label.innerHTML=`${progChordName(c,useFlats)} <span class="pl-scale">· ${scaleName}</span>`;
     const cv=document.createElement('canvas');
     board.appendChild(label);
@@ -1961,13 +1981,59 @@ function clearProgression(){
 }
 
 // ── Progression chord picker ──
-function onProgWheelSettle(wheelId){
-  const value=settleWheel(wheelId);
-  if(value===null) return;
-  if(wheelId==='progWheelRoot') progPendingRoot=value;
-  else progPendingMinor = value==='m';
+// Roots laid out like a keyboard: naturals down the left, sharps down the
+// right, aligned by pitch, so the gaps fall where E–F and B–C have no black
+// key and a note is where your eye expects it.
+const ROOT_ROWS=[[0,1],[2,3],[4,null],[5,6],[7,8],[9,10],[11,null]];
+// I ii iii IV V vi of the key. vii° is left out: a diminished chord has no
+// clean major/minor pentatonic, and the grid below covers it if wanted.
+const DIATONIC=[[0,false],[2,true],[4,true],[5,false],[7,false],[9,true]];
+
+function setProgQual(minor){
+  progPendingMinor=minor;
+  document.getElementById('pqMaj').classList.toggle('active',!minor);
+  document.getElementById('pqMin').classList.toggle('active',minor);
 }
-['progWheelRoot','progWheelQual'].forEach(id=>setupWheelDrag(id,()=>onProgWheelSettle(id)));
+
+function addChordToProgression(rootIdx, minor){
+  progression.push({rootIdx, minor});
+  renderProgression();
+  positionProgSheet();
+}
+
+function buildProgPicker(){
+  const keyVal=document.getElementById('ks').value;
+  const useFlats=FLAT_KEYS.has(keyVal);
+  const keyRoot=ni(EN[keyVal]||keyVal);
+
+  // the key's own chords, quality already right — one tap, no switch needed
+  const tonic = isMajor ? keyRoot : (keyRoot-3+12)%12;
+  document.getElementById('progKeyLbl').textContent =
+    `In key of ${prettyNote(nn(tonic,useFlats))}${isMajor?'':'m'}`;
+  const dia=document.getElementById('progDiatonic');
+  dia.innerHTML='';
+  DIATONIC.forEach(([iv,minor])=>{
+    const rootIdx=(keyRoot+iv)%12;
+    const b=document.createElement('button');
+    b.className='pick-btn';
+    b.textContent=prettyNote(nn(rootIdx,useFlats))+(minor?'m':'');
+    b.onclick=()=>addChordToProgression(rootIdx,minor);
+    dia.appendChild(b);
+  });
+
+  const grid=document.getElementById('progGrid');
+  grid.innerHTML='';
+  ROOT_ROWS.forEach(row=>row.forEach(idx=>{
+    const b=document.createElement('button');
+    if(idx===null){ b.className='pick-btn gap'; b.disabled=true; b.textContent='-'; }
+    else {
+      b.className='pick-btn';
+      b.textContent=prettyNote(nn(idx,useFlats));
+      b.onclick=()=>addChordToProgression(idx,progPendingMinor);
+    }
+    grid.appendChild(b);
+  }));
+}
 
 function positionProgSheet(){
   const sheet=document.getElementById('progPickerSheet');
@@ -1981,12 +2047,11 @@ function positionProgSheet(){
   sheet.style.top=Math.max(M,top)+'px';
 }
 
+// Stays open as you tap, so a whole progression is one trip through the sheet.
 function openProgPicker(){
   const useFlats=FLAT_KEYS.has(document.getElementById('ks').value);
-  const roots=[...document.getElementById('cr').options].map(o=>({value:o.value,label:o.textContent}));
-  buildWheel('progWheelRootTrack', roots, progPendingRoot);
-  buildWheel('progWheelQualTrack', [{value:'maj',label:'Major'},{value:'m',label:'Minor'}],
-             progPendingMinor?'m':'maj');
+  setProgQual(progPendingMinor);
+  buildProgPicker();
   document.getElementById('progSheetList').textContent =
     progression.map(c=>progChordName(c,useFlats)).join('  ');
   document.getElementById('progPickerOverlay').classList.add('open');
@@ -1995,19 +2060,6 @@ function openProgPicker(){
 
 function closeProgPicker(){
   document.getElementById('progPickerOverlay').classList.remove('open');
-}
-
-// Adds and stays open, so a whole progression is one trip through the sheet.
-function addProgChord(){
-  ['progWheelRoot','progWheelQual'].forEach(id=>{
-    clearTimeout(document.getElementById(id)._settleTimer);
-    onProgWheelSettle(id);
-  });
-  const rootIdx=ni(progPendingRoot);
-  if(rootIdx<0) return;
-  progression.push({rootIdx, minor:progPendingMinor});
-  renderProgression();
-  positionProgSheet();
 }
 
 document.getElementById('numFrets').addEventListener('change',renderProgression);
