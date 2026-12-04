@@ -8,7 +8,7 @@
 <link rel="apple-touch-icon" sizes="512x512" href="icon.png">
 <link rel="icon" type="image/png" href="icon.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
 <meta name="apple-mobile-web-app-title" content="Guitar CAGED">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@900&display=swap" rel="stylesheet">
@@ -17,7 +17,7 @@
 *{box-sizing:border-box;margin:0;padding:0}
 html,body{width:100%;height:100%;background:#1a1a1a;color:#eee;font-family:-apple-system,BlinkMacSystemFont,sans-serif;overflow-x:hidden}
 /* black-translucent puts the page under the status bar, so inset it back out */
-.app{display:flex;flex-direction:column;min-height:100vh;padding:calc(env(safe-area-inset-top,0px) + 6px) calc(env(safe-area-inset-right,0px) + 6px) calc(env(safe-area-inset-bottom,0px) + 6px) calc(env(safe-area-inset-left,0px) + 6px)}
+.app{display:flex;flex-direction:column;min-height:100vh;padding:6px calc(env(safe-area-inset-right,0px) + 6px) calc(env(safe-area-inset-bottom,0px) + 6px) calc(env(safe-area-inset-left,0px) + 6px)}
 
 /* Controls row */
 .ctrl-row{display:flex;gap:6px;align-items:flex-end;flex-wrap:wrap;margin-bottom:5px;position:relative}
@@ -71,7 +71,7 @@ select{background:#2a2a2a;color:#eee;border:1px solid #444;border-radius:5px;pad
 .wheel-item.selected{color:#f0c050;font-weight:700;font-size:14.5px}
 .btn-screen{padding:5px 9px;cursor:pointer;font-size:15px;font-weight:600;border:1.5px solid #446;border-radius:5px;background:#1a1a2e;color:#88aaff;height:32px;line-height:1}
 .btn-screen:hover{border-color:#88aaff;color:#bbddff}
-.settings-menu{display:none;position:fixed;top:calc(env(safe-area-inset-top,0px) + 40px);right:calc(env(safe-area-inset-right,0px) + 6px);background:#1e1e2a;border:1px solid #445;border-radius:8px;padding:10px;z-index:1000;box-shadow:0 6px 20px rgba(0,0,0,.5);min-width:130px}
+.settings-menu{display:none;position:fixed;top:40px;right:calc(env(safe-area-inset-right,0px) + 6px);background:#1e1e2a;border:1px solid #445;border-radius:8px;padding:10px;z-index:1000;box-shadow:0 6px 20px rgba(0,0,0,.5);min-width:130px}
 .settings-menu.open{display:flex;flex-direction:column;gap:10px}
 .settings-menu-item{display:flex;flex-direction:column;gap:2px}
 
@@ -149,7 +149,7 @@ canvas{display:block;width:100%;height:auto}
 </head>
 <body>
 <div class="app">
-    <button class="btn-screen" id="menuBtn" onclick="toggleSettingsMenu()" title="More options" style="position:fixed;top:calc(env(safe-area-inset-top,0px) + 8px);right:calc(env(safe-area-inset-right,0px) + 6px);z-index:999;padding:3px 7px;font-size:13px;height:26px"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" xmlns="http://www.w3.org/2000/svg">
+    <button class="btn-screen" id="menuBtn" onclick="toggleSettingsMenu()" title="More options" style="position:fixed;top:8px;right:calc(env(safe-area-inset-right,0px) + 6px);z-index:999;padding:3px 7px;font-size:13px;height:26px"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" xmlns="http://www.w3.org/2000/svg">
   <line x1="4" y1="7" x2="20" y2="7"/>
   <line x1="4" y1="12" x2="20" y2="12"/>
   <line x1="4" y1="17" x2="20" y2="17"/>
