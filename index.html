@@ -99,6 +99,20 @@ canvas{display:block;width:100%;height:auto}
 .legend{display:flex;gap:10px;flex-wrap:wrap;padding:3px 0;align-items:center}
 .li{font-size:10px;color:#888;display:flex;align-items:center;gap:3px}
 .li svg{flex-shrink:0}
+
+/* Progression */
+.prog{border-top:1px solid #333;margin-top:6px;padding-top:7px}
+.prog-head{display:flex;gap:6px;align-items:center}
+.prog-input{flex:1;min-width:0;background:#2a2a2a;color:#f0c050;border:1px solid #444;border-radius:5px;padding:4px 8px;font-size:14px;font-weight:700;height:30px;letter-spacing:.03em}
+.prog-input::placeholder{color:#555;font-weight:400;letter-spacing:0}
+.prog-input:focus{outline:none;border-color:#88a}
+.prog-hint{font-size:10px;color:#666;padding:5px 1px 0;line-height:1.45}
+.prog-boards{display:flex;flex-direction:column;gap:9px;padding-top:8px}
+.prog-board{display:flex;flex-direction:column;gap:1px}
+.prog-label{font-size:11px;font-weight:700;color:#f0c050;letter-spacing:.02em}
+.prog-label .pl-scale{color:#777;font-weight:500;letter-spacing:0}
+.prog-board canvas{display:block;width:100%;height:auto}
+.prog-bad{font-size:11px;color:#e88;padding-top:6px}
 </style>
 </head>
 <body>
@@ -270,6 +284,19 @@ canvas{display:block;width:100%;height:auto}
     <div class="li"><svg width="12" height="12"><circle cx="6" cy="6" r="5.5" fill="#c9a227"/></svg>5th</div>
     <div class="li"><svg width="12" height="12"><circle cx="6" cy="6" r="5.5" fill="none" stroke="#888" stroke-width="1.5"/></svg>Scale</div>
     <div class="li"><svg width="12" height="12"><circle cx="6" cy="6" r="4" fill="white" stroke="#ccc" stroke-width="1"/></svg>Chord</div>
+  </div>
+
+  <!-- Progression: one pentatonic shape per chord, stacked over the same frets -->
+  <div class="prog">
+    <div class="prog-head">
+      <span class="clbl">Progression</span>
+      <input id="progInput" class="prog-input" type="text" inputmode="latin"
+             autocapitalize="characters" autocomplete="off" spellcheck="false"
+             placeholder="G C Em D">
+      <button class="btn-clear" id="progClear" onclick="clearProgression()" title="Clear progression">✕</button>
+    </div>
+    <div class="prog-hint" id="progHint">Type chords separated by spaces — major chords get the major pentatonic, minor chords the minor pentatonic.</div>
+    <div class="prog-boards" id="progBoards"></div>
   </div>
 </div>
 
@@ -1773,9 +1800,145 @@ function cancelChordPicker(){
 
 window.addEventListener('resize',()=>{
   draw();
+  renderProgression();
   if(document.getElementById('chordPickerOverlay').classList.contains('open')) positionChordSheet();
   if(document.getElementById('intervalMenu').classList.contains('open')) positionIntervalMenu();
 });
+
+// ── Pentatonic progression ────────────────────────────────────────────────
+// One shape per chord, stacked over the same frets: a major chord gets the
+// major pentatonic on its root, a minor chord the minor pentatonic on its
+// root. Drawn across the whole neck so you can see how far the shapes really
+// move between chords — usually not far.
+const PENTA_MAJ=[0,2,4,7,9];
+const PENTA_MIN=[0,3,5,7,10];
+
+function parseProgression(text){
+  const out=[], bad=[];
+  text.split(/[\s,|/]+/).filter(Boolean).forEach(tok=>{
+    const m=/^([A-Ga-g])([#b♯♭]?)(.*)$/.exec(tok);
+    if(!m){ bad.push(tok); return; }
+    const acc = m[2]==='♯' ? '#' : m[2]==='♭' ? 'b' : m[2];
+    const rootIdx=ni(m[1].toUpperCase()+acc);
+    if(rootIdx<0){ bad.push(tok); return; }
+    const suffix=m[3];
+    // minor for m/min (but not maj) and for diminished; everything else major
+    const minor=/^(m|min)(?!aj)/i.test(suffix)||/^(dim|°)/i.test(suffix);
+    out.push({token:tok, rootIdx, minor});
+  });
+  return {chords:out, bad};
+}
+
+function drawPentaBoard(cv, rootIdx, minor, SHOW){
+  const W=Math.max(200, cv.parentElement.clientWidth);
+  const dpr=window.devicePixelRatio||1;
+  const lW=16, rP=3, fnH=12;
+  const fw=(W-lW-rP)/SHOW;
+  const rowH=Math.min(fw*0.62, 13);
+  const fbH=rowH*6;
+  const topPad=fnH;
+  const totalH=fbH+fnH+3;
+
+  cv.width=Math.round(W*dpr); cv.height=Math.round(totalH*dpr);
+  cv.style.width=W+'px'; cv.style.height=totalH+'px';
+  const ctx=cv.getContext('2d');
+  ctx.setTransform(dpr,0,0,dpr,0,0);
+  ctx.clearRect(0,0,W,totalH);
+
+  const DR=Math.max(3.2, Math.min(fw*0.36, rowH*0.44, 9));
+  const dotX=vf=> vf===0 ? lW-DR-1 : lW+(vf-0.5)*fw;
+  const dotY=row=> topPad+row*rowH+rowH/2;
+
+  // fret numbers, thinned out when the frets get narrow
+  const everyOther = fw < 22;
+  ctx.fillStyle='#777'; ctx.font='9px sans-serif';
+  ctx.textAlign='center'; ctx.textBaseline='middle';
+  for(let f=1;f<=SHOW;f++){
+    if(everyOther && f%2===0 && f!==12) continue;
+    ctx.fillText(String(f), lW+(f-0.5)*fw, fnH/2);
+  }
+
+  // fret lines, nut, strings
+  for(let f=0;f<=SHOW;f++){
+    const x=lW+f*fw;
+    ctx.strokeStyle = f===0 ? '#ddd' : 'rgba(255,255,255,.10)';
+    ctx.lineWidth = f===0 ? 2.5 : .6;
+    ctx.beginPath(); ctx.moveTo(x,topPad); ctx.lineTo(x,topPad+fbH); ctx.stroke();
+  }
+  ctx.strokeStyle='rgba(255,255,255,.10)'; ctx.lineWidth=.6;
+  for(let row=0;row<6;row++){
+    const y=dotY(row);
+    ctx.beginPath(); ctx.moveTo(lW,y); ctx.lineTo(W-rP,y); ctx.stroke();
+    ctx.fillStyle='#777'; ctx.font='8px sans-serif';
+    ctx.textAlign='center'; ctx.textBaseline='middle';
+    ctx.fillText(ROWLBL[row], lW/2-1, y);
+  }
+
+  // the five pentatonic tones; the root is the one that matters, so it's the
+  // only one coloured in (which chord it belongs to is on the label above)
+  const ivs = minor?PENTA_MIN:PENTA_MAJ;
+  for(let si=0;si<6;si++){
+    for(let vf=0;vf<=SHOW;vf++){
+      const interval=((SOPEN[si]+vf-rootIdx)%12+12)%12;
+      if(!ivs.includes(interval)) continue;
+      const isRoot=interval===0;
+      const cx=dotX(vf), cy=dotY(5-si);
+      ctx.beginPath(); ctx.arc(cx,cy,isRoot?DR:DR*0.78,0,Math.PI*2);
+      ctx.fillStyle = isRoot ? COL_ROOT : 'rgba(210,210,220,.26)';
+      ctx.fill();
+      if(isRoot){
+        ctx.strokeStyle='rgba(255,255,255,.35)'; ctx.lineWidth=1; ctx.stroke();
+      }
+    }
+  }
+}
+
+function renderProgression(){
+  const wrap=document.getElementById('progBoards');
+  const hint=document.getElementById('progHint');
+  if(!wrap) return;
+  const {chords, bad}=parseProgression(document.getElementById('progInput').value);
+  wrap.innerHTML='';
+
+  if(!chords.length){
+    hint.textContent = bad.length
+      ? `Didn't recognise ${bad.join(', ')} — try names like G, Em, C, D, F#m, Bb.`
+      : 'Type chords separated by spaces — major chords get the major pentatonic, minor chords the minor pentatonic.';
+    hint.className = bad.length ? 'prog-bad' : 'prog-hint';
+    return;
+  }
+  hint.className='prog-hint';
+  hint.textContent = bad.length
+    ? `Skipped ${bad.join(', ')}.`
+    : 'Follow the red roots: as each chord lands, aim for the roots on its shape.';
+
+  const SHOW=+document.getElementById('numFrets').value;
+  const keyVal=document.getElementById('ks').value;
+  const useFlats=FLAT_KEYS.has(keyVal);
+
+  chords.forEach(c=>{
+    const board=document.createElement('div');
+    board.className='prog-board';
+    const label=document.createElement('div');
+    label.className='prog-label';
+    const scaleName=`${nn(c.rootIdx,useFlats)}${c.minor?' minor':' major'} pentatonic`;
+    label.innerHTML=`${c.token} <span class="pl-scale">· ${scaleName}</span>`;
+    const cv=document.createElement('canvas');
+    board.appendChild(label);
+    board.appendChild(cv);
+    wrap.appendChild(board);
+    drawPentaBoard(cv, c.rootIdx, c.minor, SHOW);
+  });
+}
+
+function clearProgression(){
+  document.getElementById('progInput').value='';
+  renderProgression();
+}
+document.getElementById('progInput').addEventListener('input',renderProgression);
+document.getElementById('numFrets').addEventListener('change',renderProgression);
+document.getElementById('ks').addEventListener('change',renderProgression);
+
 // ── Capo drag interaction ──
 (function setupCapoDrag(){
   const cv=document.getElementById('cv');
