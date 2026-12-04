@@ -124,7 +124,15 @@ canvas{display:block;width:100%;height:auto}
 .prog-sheet-list:empty::before{content:'No chords yet';color:#667;font-weight:400;letter-spacing:0}
 .prog-hint{font-size:10px;color:#666;padding:5px 1px 0;line-height:1.45}
 .prog-boards{display:flex;flex-direction:column;gap:9px;padding-top:8px}
-.prog-board{display:flex;flex-direction:column;gap:1px}
+.prog-row{position:relative;transition:transform .16s ease}
+.prog-row.dragging{z-index:5;transition:none}
+.prog-row.dragging .prog-board{box-shadow:0 7px 20px rgba(0,0,0,.6);background:#1f1f2b;border-radius:7px}
+/* pan-y so a finger still scrolls the page; only sideways belongs to us */
+.prog-board{display:flex;flex-direction:column;gap:1px;position:relative;background:#1a1a1a;touch-action:pan-y;transition:transform .18s ease}
+.prog-board.swiping{transition:none}
+.prog-grip{display:inline-block;color:#667;cursor:grab;padding:0 6px 0 1px;font-size:12px;touch-action:none;letter-spacing:-1px}
+.prog-grip:active{cursor:grabbing;color:#99a}
+.prog-del{position:absolute;inset:0;border-radius:7px;background:linear-gradient(90deg,#2a1414 0%,#6a1f1f 100%);display:flex;align-items:center;justify-content:flex-end;padding-right:12px;font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:#f99;opacity:0;pointer-events:none}
 .prog-label{font-size:11px;font-weight:700;color:#f0c050;letter-spacing:.02em}
 .prog-label .pl-scale{color:#777;font-weight:500;letter-spacing:0}
 .prog-board canvas{display:block;width:100%;height:auto}
@@ -1985,19 +1993,115 @@ function renderProgression(){
     : 'Add the chords in your progression — major chords get the major pentatonic, minor chords the minor pentatonic.';
 
   wrap.innerHTML='';
-  progression.forEach(c=>{
+  progression.forEach((c,i)=>{
+    const row=document.createElement('div');
+    row.className='prog-row';
+    const del=document.createElement('div');
+    del.className='prog-del';
+    del.textContent='Remove';
     const board=document.createElement('div');
     board.className='prog-board';
     const label=document.createElement('div');
     label.className='prog-label';
     const scaleName=`${prettyNote(nn(c.rootIdx,useFlats))}${c.minor?' minor':' major'} pentatonic`;
-    label.innerHTML=`${progChordName(c,useFlats)} <span class="pl-scale">· ${scaleName}</span>`;
+    label.innerHTML=`<span class="prog-grip" title="Drag to reorder">⠿</span>`
+      +`${progChordName(c,useFlats)} <span class="pl-scale">· ${scaleName}</span>`;
     const cv=document.createElement('canvas');
     board.appendChild(label);
     board.appendChild(cv);
-    wrap.appendChild(board);
+    row.appendChild(del);
+    row.appendChild(board);
+    wrap.appendChild(row);
     drawPentaBoard(cv, c.rootIdx, c.minor, SHOW);
+    setupProgRowGestures(row, i);
   });
+}
+
+// Drag the grip to reorder a board, swipe a board left to remove it. The
+// board allows vertical panning so the page still scrolls under a finger;
+// only the grip claims vertical movement for itself.
+function setupProgRowGestures(row, idx){
+  const board=row.querySelector('.prog-board');
+  const grip=row.querySelector('.prog-grip');
+  const del=row.querySelector('.prog-del');
+  const allRows=()=>[...document.querySelectorAll('.prog-row')];
+
+  // ── reorder ──
+  let dragging=false, startY=0, step=0, target=idx;
+  grip.addEventListener('pointerdown',e=>{
+    e.preventDefault();
+    const rows=allRows();
+    if(rows.length<2) return;
+    dragging=true; startY=e.clientY; target=idx;
+    step=rows[1].getBoundingClientRect().top-rows[0].getBoundingClientRect().top;
+    row.classList.add('dragging');
+    grip.setPointerCapture(e.pointerId);
+  });
+  grip.addEventListener('pointermove',e=>{
+    if(!dragging) return;
+    const dy=e.clientY-startY;
+    row.style.transform=`translateY(${dy}px)`;
+    const rows=allRows();
+    const t=Math.max(0,Math.min(rows.length-1, idx+Math.round(dy/step)));
+    if(t===target) return;
+    target=t;
+    // slide the rows the dragged one has passed over into its vacated slot
+    rows.forEach((r,i)=>{
+      if(i===idx) return;
+      let shift=0;
+      if(idx<target && i>idx && i<=target) shift=-step;
+      else if(idx>target && i<idx && i>=target) shift=step;
+      r.style.transform=`translateY(${shift}px)`;
+    });
+  });
+  function endDrag(){
+    if(!dragging) return;
+    dragging=false;
+    row.classList.remove('dragging');
+    allRows().forEach(r=>r.style.transform='');
+    if(target!==idx){
+      const [moved]=progression.splice(idx,1);
+      progression.splice(target,0,moved);
+    }
+    renderProgression();
+  }
+  grip.addEventListener('pointerup',endDrag);
+  grip.addEventListener('pointercancel',endDrag);
+
+  // ── swipe left to remove ──
+  let swiping=false, sx=0, sy=0, axis=null, dx=0;
+  board.addEventListener('pointerdown',e=>{
+    if(e.target.closest('.prog-grip')) return;
+    swiping=true; sx=e.clientX; sy=e.clientY; axis=null; dx=0;
+  });
+  board.addEventListener('pointermove',e=>{
+    if(!swiping) return;
+    const mx=e.clientX-sx, my=e.clientY-sy;
+    if(axis===null){
+      if(Math.abs(mx)<6 && Math.abs(my)<6) return;
+      // a mostly-vertical move is the page scrolling, not a swipe
+      axis = Math.abs(mx)>Math.abs(my) ? 'x' : 'y';
+      if(axis==='y'){ swiping=false; return; }
+      board.setPointerCapture(e.pointerId);
+      board.classList.add('swiping');
+    }
+    dx=Math.min(0,mx);
+    board.style.transform=`translateX(${dx}px)`;
+    del.style.opacity=String(Math.min(1,-dx/90));
+  });
+  function endSwipe(){
+    if(!swiping) return;
+    swiping=false;
+    board.classList.remove('swiping');
+    if(axis==='x' && -dx > Math.min(90, row.offsetWidth*0.3)){
+      progression.splice(idx,1);
+      renderProgression();
+      return;
+    }
+    board.style.transform=''; del.style.opacity='0';
+  }
+  board.addEventListener('pointerup',endSwipe);
+  board.addEventListener('pointercancel',endSwipe);
 }
 
 function clearProgression(){
