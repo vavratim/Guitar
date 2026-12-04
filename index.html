@@ -3,7 +3,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
 <title>Guitar CAGED + Chord Lookup</title>
 <link rel="apple-touch-icon" sizes="512x512" href="icon.png">
 <link rel="icon" type="image/png" href="icon.png">
@@ -16,7 +16,8 @@
 <style>
 *{box-sizing:border-box;margin:0;padding:0}
 html,body{width:100%;height:100%;background:#1a1a1a;color:#eee;font-family:-apple-system,BlinkMacSystemFont,sans-serif;overflow-x:hidden}
-.app{display:flex;flex-direction:column;height:100vh;padding:6px}
+/* black-translucent puts the page under the status bar, so inset it back out */
+.app{display:flex;flex-direction:column;min-height:100vh;padding:calc(env(safe-area-inset-top,0px) + 6px) calc(env(safe-area-inset-right,0px) + 6px) calc(env(safe-area-inset-bottom,0px) + 6px) calc(env(safe-area-inset-left,0px) + 6px)}
 
 /* Controls row */
 .ctrl-row{display:flex;gap:6px;align-items:flex-end;flex-wrap:wrap;margin-bottom:5px;position:relative}
@@ -70,7 +71,7 @@ select{background:#2a2a2a;color:#eee;border:1px solid #444;border-radius:5px;pad
 .wheel-item.selected{color:#f0c050;font-weight:700;font-size:14.5px}
 .btn-screen{padding:5px 9px;cursor:pointer;font-size:15px;font-weight:600;border:1.5px solid #446;border-radius:5px;background:#1a1a2e;color:#88aaff;height:32px;line-height:1}
 .btn-screen:hover{border-color:#88aaff;color:#bbddff}
-.settings-menu{display:none;position:fixed;top:54px;right:6px;background:#1e1e2a;border:1px solid #445;border-radius:8px;padding:10px;z-index:1000;box-shadow:0 6px 20px rgba(0,0,0,.5);min-width:130px}
+.settings-menu{display:none;position:fixed;top:calc(env(safe-area-inset-top,0px) + 40px);right:calc(env(safe-area-inset-right,0px) + 6px);background:#1e1e2a;border:1px solid #445;border-radius:8px;padding:10px;z-index:1000;box-shadow:0 6px 20px rgba(0,0,0,.5);min-width:130px}
 .settings-menu.open{display:flex;flex-direction:column;gap:10px}
 .settings-menu-item{display:flex;flex-direction:column;gap:2px}
 
@@ -123,6 +124,14 @@ canvas{display:block;width:100%;height:auto}
 .prog-sheet-list{padding:8px 12px 2px;font-size:12px;font-weight:700;color:#f0c050;letter-spacing:.06em;min-height:14px;text-align:center}
 .prog-sheet-list:empty::before{content:'No chords yet';color:#667;font-weight:400;letter-spacing:0}
 .prog-hint{font-size:10px;color:#666;padding:5px 1px 0;line-height:1.45}
+.prog-range{display:none;align-items:center;gap:9px;padding:9px 2px 2px}
+.prog-range.on{display:flex}
+.rng{position:relative;flex:1;height:26px;touch-action:none;cursor:pointer}
+.rng-rail{position:absolute;top:11px;left:0;right:0;height:4px;border-radius:2px;background:#333}
+.rng-fill{position:absolute;top:11px;height:4px;border-radius:2px;background:#8af}
+.rng-thumb{position:absolute;top:4px;width:18px;height:18px;margin-left:-9px;border-radius:50%;background:#2a2a3e;border:2px solid #8af;box-shadow:0 1px 4px rgba(0,0,0,.5)}
+.rng-thumb:active{background:#3a4a6e}
+.rng-val{font-size:11px;font-weight:700;color:#aac;min-width:46px;text-align:right;font-variant-numeric:tabular-nums}
 .prog-boards{display:flex;flex-direction:column;gap:9px;padding-top:8px}
 .prog-row{position:relative;transition:transform .16s ease}
 .prog-row.dragging{z-index:5;transition:none}
@@ -140,7 +149,7 @@ canvas{display:block;width:100%;height:auto}
 </head>
 <body>
 <div class="app">
-    <button class="btn-screen" id="menuBtn" onclick="toggleSettingsMenu()" title="More options" style="position:fixed;top:22px;right:6px;z-index:999;padding:3px 7px;font-size:13px;height:26px"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" xmlns="http://www.w3.org/2000/svg">
+    <button class="btn-screen" id="menuBtn" onclick="toggleSettingsMenu()" title="More options" style="position:fixed;top:calc(env(safe-area-inset-top,0px) + 8px);right:calc(env(safe-area-inset-right,0px) + 6px);z-index:999;padding:3px 7px;font-size:13px;height:26px"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" xmlns="http://www.w3.org/2000/svg">
   <line x1="4" y1="7" x2="20" y2="7"/>
   <line x1="4" y1="12" x2="20" y2="12"/>
   <line x1="4" y1="17" x2="20" y2="17"/>
@@ -318,6 +327,16 @@ canvas{display:block;width:100%;height:auto}
       <button class="btn-clear" id="progClear" onclick="clearProgression()" title="Clear progression">✕</button>
     </div>
     <div class="prog-hint" id="progHint"></div>
+    <div class="prog-range" id="progRange">
+      <span class="clbl">Frets</span>
+      <div class="rng" id="rngTrack">
+        <div class="rng-rail"></div>
+        <div class="rng-fill" id="rngFill"></div>
+        <div class="rng-thumb" id="rngLo"></div>
+        <div class="rng-thumb" id="rngHi"></div>
+      </div>
+      <span class="rng-val" id="rngVal"></span>
+    </div>
     <div class="prog-boards" id="progBoards"></div>
   </div>
 
@@ -1876,15 +1895,18 @@ let progPendingMinor=false;   // which quality the 'any root' grid adds
 let progEditIdx=null;         // board the picker is changing, or null to append
 let progAnchorEl=null;        // what the sheet hangs off while open
 let progPickerOpenedAt=0;     // guards the click that follows the opening tap
+let fretLo=0, fretHi=null;    // window the boards show; null hi means 'all frets'
+const MIN_SPAN=3;             // never narrow past this many frets
 
 function prettyNote(s){ return s.replace('#','♯').replace('b','♭'); }
 function progChordName(c, useFlats){ return prettyNote(nn(c.rootIdx,useFlats))+(c.minor?'m':''); }
 
-function drawPentaBoard(cv, rootIdx, minor, SHOW){
+function drawPentaBoard(cv, rootIdx, minor, lo, hi){
   const W=Math.max(200, cv.parentElement.clientWidth);
   const dpr=window.devicePixelRatio||1;
   const lW=16, rP=3, fnH=12;
-  const fw=(W-lW-rP)/SHOW;
+  const span=Math.max(1, hi-lo);
+  const fw=(W-lW-rP)/span;
   const rowH=Math.min(fw*0.62, 13);
   const fbH=rowH*6;
   const topPad=fnH;
@@ -1897,7 +1919,8 @@ function drawPentaBoard(cv, rootIdx, minor, SHOW){
   ctx.clearRect(0,0,W,totalH);
 
   const DR=Math.max(3.2, Math.min(fw*0.36, rowH*0.44, 9));
-  const dotX=vf=> vf===0 ? lW-DR-1 : lW+(vf-0.5)*fw;
+  // open strings only have a place to sit when the window starts at the nut
+  const dotX=vf=> vf===0 ? lW-DR-1 : lW+(vf-lo-0.5)*fw;
   const dotY=row=> topPad+row*rowH+rowH/2;
   const strRow=si=> 5-si;
 
@@ -1905,10 +1928,10 @@ function drawPentaBoard(cv, rootIdx, minor, SHOW){
   // far fainter — they group the dots into shapes without competing with them.
   // A minor pentatonic is its relative major's shapes, three semitones up.
   const shapeShift = minor ? (rootIdx+3)%12 : rootIdx;
-  const instances = getInstances(shapeShift, 0, SHOW);
+  const instances = getInstances(shapeShift, 0, hi);
   SHAPE_ORDER.forEach(sh=>{
     instances[sh].forEach(shift=>{
-      const poly=cagedPolygon(sh, shift, SHOW, 0, dotX, dotY, strRow);
+      const poly=cagedPolygon(sh, shift, hi, lo, dotX, dotY, strRow);
       if(!poly||poly.length<3) return;
       ctx.beginPath();
       ctx.moveTo(poly[0].x,poly[0].y);
@@ -1923,14 +1946,14 @@ function drawPentaBoard(cv, rootIdx, minor, SHOW){
   const everyOther = fw < 22;
   ctx.fillStyle='#777'; ctx.font='9px sans-serif';
   ctx.textAlign='center'; ctx.textBaseline='middle';
-  for(let f=1;f<=SHOW;f++){
+  for(let f=lo+1;f<=hi;f++){
     if(everyOther && f%2===0 && f!==12) continue;
-    ctx.fillText(String(f), lW+(f-0.5)*fw, fnH/2);
+    ctx.fillText(String(f), lW+(f-lo-0.5)*fw, fnH/2);
   }
 
   // fret lines, nut, strings
-  for(let f=0;f<=SHOW;f++){
-    const x=lW+f*fw;
+  for(let f=lo;f<=hi;f++){
+    const x=lW+(f-lo)*fw;
     ctx.strokeStyle = f===0 ? '#ddd' : 'rgba(255,255,255,.10)';
     ctx.lineWidth = f===0 ? 2.5 : .6;
     ctx.beginPath(); ctx.moveTo(x,topPad); ctx.lineTo(x,topPad+fbH); ctx.stroke();
@@ -1949,7 +1972,7 @@ function drawPentaBoard(cv, rootIdx, minor, SHOW){
   const ivs = minor?PENTA_MIN:PENTA_MAJ;
   const INT_3RD = minor?3:4;
   for(let si=0;si<6;si++){
-    for(let vf=0;vf<=SHOW;vf++){
+    for(let vf=(lo===0?0:lo+1);vf<=hi;vf++){
       const interval=((SOPEN[si]+vf-rootIdx)%12+12)%12;
       if(!ivs.includes(interval)) continue;
       let fill, r=DR*0.78, chordTone=true;
@@ -1974,6 +1997,10 @@ function renderProgression(){
   if(!wrap) return;
   const useFlats=FLAT_KEYS.has(document.getElementById('ks').value);
   const SHOW=+document.getElementById('numFrets').value;
+  if(fretHi===null||fretHi>SHOW) fretHi=SHOW;
+  if(fretLo>fretHi-MIN_SPAN) fretLo=Math.max(0,fretHi-MIN_SPAN);
+  document.getElementById('progRange').classList.toggle('on', progression.length>0);
+  paintRange(SHOW);
 
   chips.innerHTML='';
   progression.forEach((c,i)=>{
@@ -2014,7 +2041,7 @@ function renderProgression(){
     row.appendChild(del);
     row.appendChild(board);
     wrap.appendChild(row);
-    drawPentaBoard(cv, c.rootIdx, c.minor, SHOW);
+    drawPentaBoard(cv, c.rootIdx, c.minor, fretLo, fretHi);
     setupProgRowGestures(row, i);
   });
 }
@@ -2251,6 +2278,62 @@ function onProgOverlayClick(e){
   if(Date.now()-progPickerOpenedAt<300) return;
   closeProgPicker();
 }
+
+// ── fret window slider ──
+// Two thumbs narrow the window from either end; dragging between them slides
+// the whole window along the neck without changing its width.
+function paintRange(SHOW){
+  const fill=document.getElementById('rngFill');
+  const lo=document.getElementById('rngLo'), hi=document.getElementById('rngHi');
+  const pct=f=>(f/SHOW)*100;
+  lo.style.left=pct(fretLo)+'%';
+  hi.style.left=pct(fretHi)+'%';
+  fill.style.left=pct(fretLo)+'%';
+  fill.style.width=(pct(fretHi)-pct(fretLo))+'%';
+  document.getElementById('rngVal').textContent=`${fretLo}–${fretHi}`;
+}
+
+(function setupRange(){
+  const track=document.getElementById('rngTrack');
+  let grab=null, grabFret=0, startLo=0, startHi=0;
+  const SHOW=()=>+document.getElementById('numFrets').value;
+
+  const fretAt=clientX=>{
+    const r=track.getBoundingClientRect();
+    return Math.round(((clientX-r.left)/r.width)*SHOW());
+  };
+
+  track.addEventListener('pointerdown',e=>{
+    const f=Math.max(0,Math.min(SHOW(), fretAt(e.clientX)));
+    startLo=fretLo; startHi=fretHi; grabFret=f;
+    // nearer end wins; a grab well inside the window moves the whole thing
+    const dLo=Math.abs(f-fretLo), dHi=Math.abs(f-fretHi);
+    grab = (f>fretLo && f<fretHi && Math.min(dLo,dHi)>1) ? 'both' : (dLo<=dHi ? 'lo' : 'hi');
+    track.setPointerCapture(e.pointerId);
+    movedTo(f);
+  });
+  track.addEventListener('pointermove',e=>{
+    if(!grab) return;
+    movedTo(Math.max(0,Math.min(SHOW(), fretAt(e.clientX))));
+  });
+  const stop=()=>{ grab=null; };
+  track.addEventListener('pointerup',stop);
+  track.addEventListener('pointercancel',stop);
+
+  function movedTo(f){
+    const max=SHOW();
+    if(grab==='lo') fretLo=Math.min(f, fretHi-MIN_SPAN);
+    else if(grab==='hi') fretHi=Math.max(f, fretLo+MIN_SPAN);
+    else {
+      const span=startHi-startLo;
+      let lo=startLo+(f-grabFret);
+      lo=Math.max(0, Math.min(max-span, lo));
+      fretLo=lo; fretHi=lo+span;
+    }
+    fretLo=Math.max(0,fretLo); fretHi=Math.min(max,fretHi);
+    renderProgression();
+  }
+})();
 
 function closeProgPicker(){
   document.getElementById('progPickerOverlay').classList.remove('open');
