@@ -126,6 +126,7 @@ canvas{display:block;width:100%;height:auto}
 .prog-boards{display:flex;flex-direction:column;gap:9px;padding-top:8px}
 .prog-row{position:relative;transition:transform .16s ease}
 .prog-row.dragging{z-index:5;transition:none}
+.prog-row.editing .prog-board{box-shadow:0 0 0 1.5px #8af;border-radius:7px}
 .prog-row.dragging .prog-board{box-shadow:0 7px 20px rgba(0,0,0,.6);background:#1f1f2b;border-radius:7px;transform:scale(1.015)}
 .prog-board.reordering{touch-action:none}
 /* pan-y so a finger still scrolls the page; only sideways belongs to us */
@@ -321,10 +322,10 @@ canvas{display:block;width:100%;height:auto}
   </div>
 
   <!-- Progression chord picker: root + quality is all the scale needs -->
-  <div id="progPickerOverlay" class="picker-overlay" onclick="if(event.target===this) closeProgPicker()">
+  <div id="progPickerOverlay" class="picker-overlay" onclick="onProgOverlayClick(event)">
     <div class="picker-sheet" id="progPickerSheet">
       <div class="picker-header">
-        <span class="picker-title">Add chords</span>
+        <span class="picker-title" id="progPickTitle">Add chords</span>
         <button class="picker-done" onclick="closeProgPicker()">Done</button>
       </div>
       <div class="prog-pick-body">
@@ -1872,6 +1873,9 @@ const PENTA_MIN=[0,3,5,7,10];
 
 let progression=[];                 // [{rootIdx, minor}] in playing order
 let progPendingMinor=false;   // which quality the 'any root' grid adds
+let progEditIdx=null;         // board the picker is changing, or null to append
+let progAnchorEl=null;        // what the sheet hangs off while open
+let progPickerOpenedAt=0;     // guards the click that follows the opening tap
 
 function prettyNote(s){ return s.replace('#','♯').replace('b','♭'); }
 function progChordName(c, useFlats){ return prettyNote(nn(c.rootIdx,useFlats))+(c.minor?'m':''); }
@@ -1988,7 +1992,7 @@ function renderProgression(){
   if(list) list.textContent=progression.map(c=>progChordName(c,useFlats)).join('  ');
 
   hint.textContent = progression.length
-    ? 'Root, 3rd and 5th are the chord tones. Hold a board to reorder it, swipe it left to remove.'
+    ? 'Root, 3rd and 5th are the chord tones. Hold to reorder, double-tap to change, swipe left to remove.'
     : 'Add the chords in your progression — major chords get the major pentatonic, minor chords the minor pentatonic.';
 
   wrap.innerHTML='';
@@ -2029,7 +2033,7 @@ function setupProgRowGestures(row, idx){
 
   let mode=null;            // 'wait' | 'reorder' | 'swipe' | null
   let sx=0, sy=0, dx=0, startY=0, step=0, target=idx;
-  let holdTimer=null, isMouse=false;
+  let holdTimer=null, isMouse=false, lastTap=0;
   const clearHold=()=>{ clearTimeout(holdTimer); holdTimer=null; };
 
   function startReorder(){
@@ -2120,6 +2124,12 @@ function setupProgRowGestures(row, idx){
         return;
       }
       board.style.transform=''; del.style.opacity='0';
+    } else if(was==='wait'){
+      // never became a drag or a swipe, so it was a tap — a second one
+      // in quick succession opens the picker on this board
+      const now=Date.now();
+      if(now-lastTap<400){ lastTap=0; openProgPicker(idx); }
+      else lastTap=now;
     }
   }
   board.addEventListener('pointerup',finish);
@@ -2146,7 +2156,15 @@ function setProgQual(minor){
   document.getElementById('pqMin').classList.toggle('active',minor);
 }
 
+// With an edit slot set, the sheet is changing one board rather than building
+// a list, so it takes the choice and closes.
 function addChordToProgression(rootIdx, minor){
+  if(progEditIdx!==null){
+    progression[progEditIdx]={rootIdx, minor};
+    closeProgPicker();
+    renderProgression();
+    return;
+  }
   progression.push({rootIdx, minor});
   renderProgression();
   positionProgSheet();
@@ -2188,7 +2206,9 @@ function buildProgPicker(){
 
 function positionProgSheet(){
   const sheet=document.getElementById('progPickerSheet');
-  const b=document.getElementById('progAddBtn').getBoundingClientRect();
+  const anchor=progAnchorEl&&progAnchorEl.isConnected
+    ? progAnchorEl : document.getElementById('progAddBtn');
+  const b=anchor.getBoundingClientRect();
   const M=6;
   const width=Math.max(186, Math.min(300, window.innerWidth-b.left-M));
   sheet.style.width=width+'px';
@@ -2199,18 +2219,43 @@ function positionProgSheet(){
 }
 
 // Stays open as you tap, so a whole progression is one trip through the sheet.
-function openProgPicker(){
+// editIdx replaces that board's chord; without one the sheet appends.
+function openProgPicker(editIdx){
   const useFlats=FLAT_KEYS.has(document.getElementById('ks').value);
-  setProgQual(progPendingMinor);
+  progEditIdx = typeof editIdx==='number' ? editIdx : null;
+  const editing = progEditIdx!==null;
+  const rows=[...document.querySelectorAll('.prog-row')];
+  rows.forEach(r=>r.classList.remove('editing'));
+  if(editing){
+    setProgQual(progression[progEditIdx].minor);
+    if(rows[progEditIdx]) rows[progEditIdx].classList.add('editing');
+    progAnchorEl = rows[progEditIdx] || null;
+  } else {
+    setProgQual(progPendingMinor);
+    progAnchorEl = null;
+  }
+  document.getElementById('progPickTitle').textContent = editing ? 'Change chord' : 'Add chords';
   buildProgPicker();
   document.getElementById('progSheetList').textContent =
     progression.map(c=>progChordName(c,useFlats)).join('  ');
+  progPickerOpenedAt=Date.now();
   document.getElementById('progPickerOverlay').classList.add('open');
   positionProgSheet();
 }
 
+// The tap that opens the sheet is followed by a click, and by then the
+// backdrop covers the screen — so that click lands on it. Ignore clicks that
+// arrive in the moment just after opening.
+function onProgOverlayClick(e){
+  if(e.target!==e.currentTarget) return;
+  if(Date.now()-progPickerOpenedAt<300) return;
+  closeProgPicker();
+}
+
 function closeProgPicker(){
   document.getElementById('progPickerOverlay').classList.remove('open');
+  document.querySelectorAll('.prog-row.editing').forEach(r=>r.classList.remove('editing'));
+  progEditIdx=null; progAnchorEl=null;
 }
 
 document.getElementById('numFrets').addEventListener('change',renderProgression);
