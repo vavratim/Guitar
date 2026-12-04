@@ -124,7 +124,14 @@ canvas{display:block;width:100%;height:auto}
 .prog-sheet-list:empty::before{content:'No chords yet';color:#667;font-weight:400;letter-spacing:0}
 .prog-hint{font-size:10px;color:#666;padding:5px 1px 0;line-height:1.45}
 .prog-boards{display:flex;flex-direction:column;gap:9px;padding-top:8px}
-.prog-board{display:flex;flex-direction:column;gap:1px}
+.prog-row{position:relative;transition:transform .16s ease}
+.prog-row.dragging{z-index:5;transition:none}
+.prog-row.dragging .prog-board{box-shadow:0 7px 20px rgba(0,0,0,.6);background:#1f1f2b;border-radius:7px;transform:scale(1.015)}
+.prog-board.reordering{touch-action:none}
+/* pan-y so a finger still scrolls the page; only sideways belongs to us */
+.prog-board{display:flex;flex-direction:column;gap:1px;position:relative;background:#1a1a1a;touch-action:pan-y;transition:transform .18s ease}
+.prog-board.swiping{transition:none}
+.prog-del{position:absolute;inset:0;border-radius:7px;background:linear-gradient(90deg,#2a1414 0%,#6a1f1f 100%);display:flex;align-items:center;justify-content:flex-end;padding-right:12px;font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:#f99;opacity:0;pointer-events:none}
 .prog-label{font-size:11px;font-weight:700;color:#f0c050;letter-spacing:.02em}
 .prog-label .pl-scale{color:#777;font-weight:500;letter-spacing:0}
 .prog-board canvas{display:block;width:100%;height:auto}
@@ -740,6 +747,36 @@ function getChord(){
 }
 
 // ── Instances ──
+// Outline of one CAGED shape instance: the leftmost and rightmost note on each
+// string, joined into a closed band. Built from ALL of the shape's notes and
+// then clamped to the visible board, so a shape running off the end stops
+// cleanly at the nut or last fret instead of collapsing into a wedge. Shared
+// by the main fretboard and the progression boards, which pass their own
+// geometry in.
+function cagedPolygon(sh, shift, SHOW, loBound, dotX, dotY, strRow){
+  const xMin = dotX(Math.max(loBound,0));
+  const xMax = dotX(SHOW);
+  const pts=[];
+  C_SHAPES[sh].notes.forEach(([si,origF])=>{
+    const vf=origF+shift;
+    const cx=Math.min(Math.max(dotX(vf), xMin), xMax);
+    pts.push({si,vf,x:cx,y:dotY(strRow(si))});
+  });
+  if(!pts.length) return null;
+  // skip a shape that lies entirely off the visible board
+  const anyVisible = C_SHAPES[sh].notes.some(([,origF])=>{
+    const vf=origF+shift;
+    return vf>=loBound && vf<=SHOW;
+  });
+  if(!anyVisible) return null;
+  const byRow=new Map();
+  pts.forEach(p=>{const r=strRow(p.si);if(!byRow.has(r))byRow.set(r,[]);byRow.get(r).push(p);});
+  const rows=[...byRow.keys()].sort((a,b)=>a-b);
+  const left =rows.map(r=>{ const s=byRow.get(r).sort((a,b)=>a.x-b.x); return {x:s[0].x,y:s[0].y}; });
+  const right=[...rows].reverse().map(r=>{ const s=byRow.get(r).sort((a,b)=>b.x-a.x); return {x:s[0].x,y:s[0].y}; });
+  return [...left,...right];
+}
+
 function getInstances(R,capo,SHOW){
   const out={};
   SHAPE_ORDER.forEach(sh=>{
@@ -848,32 +885,8 @@ function draw(){
 
   // ── Polygons ──
   function shapePolygon(sh,shift){
-    // Build the polygon from ALL notes of the shape (even off-board ones), then
-    // clamp x to the visible board. This makes shapes end cleanly at the nut /
-    // last fret instead of collapsing into odd wedges.
     const loBound = capo>0 ? capo : 0;   // capo acts as the new nut
-    const xMin = dotX(Math.max(loBound,0));
-    const xMax = dotX(SHOW);
-    const pts=[];
-    C_SHAPES[sh].notes.forEach(([si,origF])=>{
-      const vf=origF+shift;
-      // keep the note but clamp its x into the visible range
-      const cx=Math.min(Math.max(dotX(vf), xMin), xMax);
-      pts.push({si,vf,x:cx,y:dotY(strRow(si))});
-    });
-    if(!pts.length) return null;
-    // If the entire shape lies outside the visible board, skip it
-    const anyVisible = C_SHAPES[sh].notes.some(([,origF])=>{
-      const vf=origF+shift;
-      return vf>=loBound && vf<=SHOW;
-    });
-    if(!anyVisible) return null;
-    const byRow=new Map();
-    pts.forEach(p=>{const r=strRow(p.si);if(!byRow.has(r))byRow.set(r,[]);byRow.get(r).push(p);});
-    const rows=[...byRow.keys()].sort((a,b)=>a-b);
-    const left =rows.map(r=>{ const s=byRow.get(r).sort((a,b)=>a.x-b.x); return {x:s[0].x,y:s[0].y}; });
-    const right=[...rows].reverse().map(r=>{ const s=byRow.get(r).sort((a,b)=>b.x-a.x); return {x:s[0].x,y:s[0].y}; });
-    return [...left,...right];
+    return cagedPolygon(sh, shift, SHOW, loBound, dotX, dotY, strRow);
   }
 
   SHAPE_ORDER.forEach(sh=>{
@@ -1882,6 +1895,25 @@ function drawPentaBoard(cv, rootIdx, minor, SHOW){
   const DR=Math.max(3.2, Math.min(fw*0.36, rowH*0.44, 9));
   const dotX=vf=> vf===0 ? lW-DR-1 : lW+(vf-0.5)*fw;
   const dotY=row=> topPad+row*rowH+rowH/2;
+  const strRow=si=> 5-si;
+
+  // The CAGED shape bands behind the notes, same colours as the main board but
+  // far fainter — they group the dots into shapes without competing with them.
+  // A minor pentatonic is its relative major's shapes, three semitones up.
+  const shapeShift = minor ? (rootIdx+3)%12 : rootIdx;
+  const instances = getInstances(shapeShift, 0, SHOW);
+  SHAPE_ORDER.forEach(sh=>{
+    instances[sh].forEach(shift=>{
+      const poly=cagedPolygon(sh, shift, SHOW, 0, dotX, dotY, strRow);
+      if(!poly||poly.length<3) return;
+      ctx.beginPath();
+      ctx.moveTo(poly[0].x,poly[0].y);
+      poly.slice(1).forEach(p=>ctx.lineTo(p.x,p.y));
+      ctx.closePath();
+      ctx.fillStyle=SCOLORS[sh]+'26';
+      ctx.fill();
+    });
+  });
 
   // fret numbers, thinned out when the frets get narrow
   const everyOther = fw < 22;
@@ -1921,7 +1953,7 @@ function drawPentaBoard(cv, rootIdx, minor, SHOW){
       else if(interval===INT_3RD){ fill=COL_3RD; r=DR*0.92; }
       else if(interval===7){ fill=COL_5TH; r=DR*0.92; }
       else { fill='rgba(210,210,220,.26)'; chordTone=false; }
-      const cx=dotX(vf), cy=dotY(5-si);
+      const cx=dotX(vf), cy=dotY(strRow(si));
       ctx.beginPath(); ctx.arc(cx,cy,r,0,Math.PI*2);
       ctx.fillStyle=fill; ctx.fill();
       if(chordTone){
@@ -1956,11 +1988,16 @@ function renderProgression(){
   if(list) list.textContent=progression.map(c=>progChordName(c,useFlats)).join('  ');
 
   hint.textContent = progression.length
-    ? 'Root, 3rd and 5th are the chord tones — land on those as each chord arrives.'
+    ? 'Root, 3rd and 5th are the chord tones. Hold a board to reorder it, swipe it left to remove.'
     : 'Add the chords in your progression — major chords get the major pentatonic, minor chords the minor pentatonic.';
 
   wrap.innerHTML='';
-  progression.forEach(c=>{
+  progression.forEach((c,i)=>{
+    const row=document.createElement('div');
+    row.className='prog-row';
+    const del=document.createElement('div');
+    del.className='prog-del';
+    del.textContent='Remove';
     const board=document.createElement('div');
     board.className='prog-board';
     const label=document.createElement('div');
@@ -1970,9 +2007,123 @@ function renderProgression(){
     const cv=document.createElement('canvas');
     board.appendChild(label);
     board.appendChild(cv);
-    wrap.appendChild(board);
+    row.appendChild(del);
+    row.appendChild(board);
+    wrap.appendChild(row);
     drawPentaBoard(cv, c.rootIdx, c.minor, SHOW);
+    setupProgRowGestures(row, i);
   });
+}
+
+// Drag the grip to reorder a board, swipe a board left to remove it. The
+// Hold a board to pick it up and drag it into a new slot; swipe it left to
+// remove it. A finger has to rest a moment first, because until then a
+// vertical drag is the page scrolling — that wait is what lets us take the
+// gesture back from the browser. A mouse needs no wait: the first clear
+// movement decides, sideways to remove or up and down to reorder.
+function setupProgRowGestures(row, idx){
+  const board=row.querySelector('.prog-board');
+  const del=row.querySelector('.prog-del');
+  const allRows=()=>[...document.querySelectorAll('.prog-row')];
+  const HOLD_MS=320, SLOP=8;
+
+  let mode=null;            // 'wait' | 'reorder' | 'swipe' | null
+  let sx=0, sy=0, dx=0, startY=0, step=0, target=idx;
+  let holdTimer=null, isMouse=false;
+  const clearHold=()=>{ clearTimeout(holdTimer); holdTimer=null; };
+
+  function startReorder(){
+    const rows=allRows();
+    if(rows.length<2) return false;
+    mode='reorder'; startY=sy; target=idx;
+    step=rows[1].getBoundingClientRect().top-rows[0].getBoundingClientRect().top;
+    row.classList.add('dragging');
+    board.classList.add('reordering');   // stops the browser claiming the pan
+    return true;
+  }
+
+  board.addEventListener('pointerdown',e=>{
+    sx=e.clientX; sy=e.clientY; dx=0; target=idx;
+    isMouse = e.pointerType==='mouse';
+    mode='wait';
+    if(isMouse) return;
+    holdTimer=setTimeout(()=>{
+      if(mode!=='wait') return;
+      if(startReorder()){ try{ board.setPointerCapture(e.pointerId); }catch(_){} }
+    },HOLD_MS);
+  });
+
+  board.addEventListener('pointermove',e=>{
+    if(!mode) return;
+    const mx=e.clientX-sx, my=e.clientY-sy;
+
+    if(mode==='wait'){
+      if(Math.abs(mx)<SLOP && Math.abs(my)<SLOP) return;
+      clearHold();                       // moved too soon to be a hold
+      if(Math.abs(mx)>Math.abs(my)){
+        mode='swipe';
+        try{ board.setPointerCapture(e.pointerId); }catch(_){}
+        board.classList.add('swiping');
+      } else if(isMouse && startReorder()){
+        try{ board.setPointerCapture(e.pointerId); }catch(_){}
+      } else {
+        mode=null;                       // a finger moving up or down: let it scroll
+        return;
+      }
+    }
+
+    if(mode==='reorder'){
+      const dy=e.clientY-startY;
+      row.style.transform=`translateY(${dy}px)`;
+      const rows=allRows();
+      const t=Math.max(0,Math.min(rows.length-1, idx+Math.round(dy/step)));
+      if(t===target) return;
+      target=t;
+      // slide the boards it has passed over into the slot it left
+      rows.forEach((r,i)=>{
+        if(i===idx) return;
+        let shift=0;
+        if(idx<target && i>idx && i<=target) shift=-step;
+        else if(idx>target && i<idx && i>=target) shift=step;
+        r.style.transform=`translateY(${shift}px)`;
+      });
+    } else if(mode==='swipe'){
+      dx=Math.min(0,mx);
+      board.style.transform=`translateX(${dx}px)`;
+      del.style.opacity=String(Math.min(1,-dx/90));
+    }
+  });
+
+  // once a gesture is ours, keep the page from scrolling under it
+  board.addEventListener('touchmove',e=>{
+    if(mode==='reorder'||mode==='swipe') e.preventDefault();
+  },{passive:false});
+
+  function finish(){
+    clearHold();
+    const was=mode;
+    mode=null;
+    if(was==='reorder'){
+      row.classList.remove('dragging');
+      board.classList.remove('reordering');
+      allRows().forEach(r=>r.style.transform='');
+      if(target!==idx){
+        const [moved]=progression.splice(idx,1);
+        progression.splice(target,0,moved);
+      }
+      renderProgression();
+    } else if(was==='swipe'){
+      board.classList.remove('swiping');
+      if(-dx > Math.min(90,row.offsetWidth*0.3)){
+        progression.splice(idx,1);
+        renderProgression();
+        return;
+      }
+      board.style.transform=''; del.style.opacity='0';
+    }
+  }
+  board.addEventListener('pointerup',finish);
+  board.addEventListener('pointercancel',finish);
 }
 
 function clearProgression(){
